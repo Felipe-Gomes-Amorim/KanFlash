@@ -89,14 +89,55 @@ export function normalize(raw) {
   return board;
 }
 
+// ---------- reading and writing ----------
+
+const LOCK_FILE = BOARD_FILE + '.lock';
+const LOCK_WAIT_MS = 5000; // how long a writer waits for its turn
+const LOCK_STALE_MS = 10000; // a lock this old belongs to a process that died (a save takes milliseconds)
+
+const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/** Runs `work` while no other process (CLI or server) is writing the board. */
+function withLock(work) {
+  fs.mkdirSync(path.dirname(BOARD_FILE), { recursive: true });
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      fs.writeFileSync(LOCK_FILE, String(process.pid), { flag: 'wx' }); // fails if it already exists
+      break;
+    } catch (e) {
+      // Windows answers EPERM while the previous lock is still being deleted
+      if (!['EEXIST', 'EPERM', 'EACCES'].includes(e.code)) throw e;
+      try {
+        if (Date.now() - fs.statSync(LOCK_FILE).mtimeMs > LOCK_STALE_MS) {
+          fs.rmSync(LOCK_FILE, { force: true });
+          continue;
+        }
+      } catch {}
+      if (Date.now() > deadline) throw new Error(`Could not lock the board (${e.code}). If nothing else is using it, delete ${LOCK_FILE}.`);
+      sleep(5 + Math.random() * 20);
+    }
+  }
+  try {
+    return work();
+  } finally {
+    fs.rmSync(LOCK_FILE, { force: true });
+  }
+}
+
+const readFile = () => normalize(JSON.parse(fs.readFileSync(BOARD_FILE, 'utf8')));
+
 export function loadBoard() {
   try {
-    return normalize(JSON.parse(fs.readFileSync(BOARD_FILE, 'utf8')));
+    return readFile();
   } catch (e) {
     if (e.code === 'ENOENT') {
-      const b = defaultBoard();
-      writeFile(b);
-      return b;
+      return withLock(() => {
+        if (fs.existsSync(BOARD_FILE)) return readFile(); // created while we waited
+        const b = defaultBoard();
+        writeFile(b);
+        return b;
+      });
     }
     throw new Error(`Could not read ${BOARD_FILE}: ${e.message}`);
   }
@@ -106,30 +147,56 @@ function writeFile(board) {
   fs.mkdirSync(path.dirname(BOARD_FILE), { recursive: true });
   const text = JSON.stringify(board, null, 2) + '\n';
   const tmp = BOARD_FILE + '.tmp';
-  try {
-    fs.writeFileSync(tmp, text);
-    fs.renameSync(tmp, BOARD_FILE);
-  } catch {
-    fs.writeFileSync(BOARD_FILE, text);
+  fs.writeFileSync(tmp, text);
+  // on Windows the rename fails while someone is reading the board: try again before giving up on atomicity
+  for (let attempt = 0; attempt < 20; attempt++) {
+    try {
+      return fs.renameSync(tmp, BOARD_FILE);
+    } catch {
+      sleep(10);
+    }
   }
+  fs.writeFileSync(BOARD_FILE, text);
+  fs.rmSync(tmp, { force: true });
 }
 
 /** Saves and bumps the revision. If expectedRev is given and does not match, throws a 'CONFLICT' error. */
 export function saveBoard(board, expectedRev) {
-  let current = null;
-  try {
-    current = JSON.parse(fs.readFileSync(BOARD_FILE, 'utf8'));
-  } catch {}
-  const currentRev = current && Number.isInteger(current.rev) ? current.rev : 0;
-  if (expectedRev !== undefined && expectedRev !== currentRev) {
-    const err = new Error('Conflict: the board changed since it was last read.');
-    err.code = 'CONFLICT';
-    throw err;
+  return withLock(() => {
+    let current = null;
+    try {
+      current = JSON.parse(fs.readFileSync(BOARD_FILE, 'utf8'));
+    } catch {}
+    const currentRev = current && Number.isInteger(current.rev) ? current.rev : 0;
+    if (expectedRev !== undefined && expectedRev !== currentRev) {
+      const err = new Error('Conflict: the board changed since it was last read.');
+      err.code = 'CONFLICT';
+      throw err;
+    }
+    const out = normalize(board);
+    out.rev = currentRev + 1;
+    writeFile(out);
+    return out;
+  });
+}
+
+/**
+ * Reads the board, applies `change(board)` and saves it. If someone else saved in the meantime, the change is
+ * applied again to the newer board, so nothing is overwritten. Returns what `change` returned.
+ */
+export function updateBoard(change, attempts = 50) {
+  for (let attempt = 1; ; attempt++) {
+    const board = loadBoard();
+    const { rev } = board;
+    const result = change(board);
+    try {
+      saveBoard(board, rev);
+      return result;
+    } catch (e) {
+      if (e.code !== 'CONFLICT' || attempt >= attempts) throw e;
+      sleep(Math.random() * Math.min(5 * attempt, 50));
+    }
   }
-  const out = normalize(board);
-  out.rev = currentRev + 1;
-  writeFile(out);
-  return out;
 }
 
 // ---------- lookups ----------

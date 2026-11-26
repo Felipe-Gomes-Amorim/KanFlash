@@ -102,7 +102,7 @@ node .kanflash/bin/kanflash.js help             # every command
 
 | Part | Where | What it does |
 | --- | --- | --- |
-| Data | `data/board.json` | columns, cards, descriptions, checklists; a `rev` field prevents overwriting concurrent changes |
+| Data | `data/board.json` | columns, cards, descriptions, checklists; a `rev` field and a short-lived lock prevent concurrent changes from overwriting each other |
 | Core | `core/board.js` | all the operations; used by both the CLI and the server |
 | CLI | `bin/kanflash.js` | the interface for the AI (and for you) |
 | Server | `server/server.js` | serves the site, the API and real-time events |
