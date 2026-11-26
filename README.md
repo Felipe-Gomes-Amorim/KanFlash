@@ -71,6 +71,13 @@ node .kanflash/scripts/setup.js
 
 Options: `--file AGENTS.md` (another instructions file, e.g. for Codex or Cursor), `--shared` (write to the tracked `AGENTS.md`/`CLAUDE.md` instead), `--no-hook` (no hooks at all), `--no-stop` (skip the `Stop` nudge and the `PostToolUse` hook that feeds it), `--build` (force a rebuild).
 
+The options are remembered in `data/install.json`, so `update` respects them. To see or switch the hooks later:
+
+```bash
+node .kanflash/bin/kanflash.js hooks status
+node .kanflash/bin/kanflash.js hooks off stop     # start, prompt, stop, or all if omitted
+```
+
 No `degit`? `git clone --depth 1 https://github.com/Felipe-Gomes-Amorim/KanFlash .kanflash && rm -rf .kanflash/.git` does the same.
 
 ## Update

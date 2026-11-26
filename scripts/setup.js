@@ -3,6 +3,9 @@
 //
 //   node .kanflash/scripts/setup.js [--file <name>] [--shared] [--no-hook] [--no-stop] [--build]
 //
+// The options are remembered in data/install.json, so running it again (or `kanflash update`) respects them.
+// Turn hooks back on or off with `kanflash hooks on|off`.
+//
 // - uses the prebuilt site in dist/ (builds it only when dist/ is missing, e.g. in a development clone)
 // - hides .kanflash/ (and generated files) from the project's git via .git/info/exclude
 //   (a local-only rule: nothing is pushed to the project's remote)
@@ -13,14 +16,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { ROOT } from '../core/board.js';
+import {
+  PROJECT, FOLDER, SETTINGS, BLOCK_START, BLOCK_END, DEFAULT_FILE,
+  readSettings, writeSettings, applyHooks, loadOptions, saveOptions, ensureExcluded,
+} from '../core/install.js';
 
 const args = process.argv.slice(2);
 const has = (f) => args.includes(f);
 const val = (f) => (args.includes(f) ? args[args.indexOf(f) + 1] : undefined);
 
-const project = path.dirname(ROOT);
-const folder = path.basename(ROOT);
-const cli = `node ${folder}/bin/kanflash.js`;
+const cli = `node ${FOLDER}/bin/kanflash.js`;
 const log = (m) => console.log('• ' + m);
 
 if (path.basename(ROOT) === 'KanFlash' && !has('--force')) {
@@ -39,92 +44,55 @@ if (!has('--no-build') && (has('--build') || !fs.existsSync(path.join(ROOT, 'dis
   if (run(['run', 'build']).status !== 0) process.exit(1);
 }
 
-// 2. hide from the project's git
-const customFile = val('--file');
-const shared = has('--shared');
-const gitDir = path.join(project, '.git');
-const excludes = [folder + '/'];
+// 2. options: what was chosen before, overridden by the flags given now
+// (the settings are read first: if they are damaged, nothing is changed)
+const settings = readSettings();
+const options = loadOptions(settings);
+if (has('--no-hook')) options.hooks = { start: false, prompt: false, stop: false };
+if (has('--no-stop')) options.hooks.stop = false;
+if (has('--shared')) options.shared = true;
+if (val('--file')) Object.assign(options, { file: val('--file'), shared: false });
 
 // 3. AI instructions
 const template = fs.readFileSync(path.join(ROOT, 'templates', 'instructions.md'), 'utf8').replaceAll('{{CLI}}', cli);
-const START = '<!-- kanflash:start -->';
-const END = '<!-- kanflash:end -->';
-const block = `${START}\n${template.trim()}\n${END}\n`;
+const block = `${BLOCK_START}\n${template.trim()}\n${BLOCK_END}\n`;
+const excludes = [FOLDER + '/'];
 
 function writeBlock(file) {
-  const p = path.join(project, file);
+  const p = path.join(PROJECT, file);
   let text = fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : '';
-  const re = new RegExp(`${START}[\\s\\S]*?${END}\\n?`);
-  text = re.test(text) ? text.replace(re, block) : (text && !text.endsWith('\n') ? text + '\n' : text) + (text ? '\n' : '') + block;
+  const re = new RegExp(`${BLOCK_START}[\\s\\S]*?${BLOCK_END}\\n?`);
+  text = re.test(text) ? text.replace(re, () => block) : (text && !text.endsWith('\n') ? text + '\n' : text) + (text ? '\n' : '') + block;
   fs.writeFileSync(p, text);
   log(`Instructions written to ${file}`);
 }
 
-if (shared) {
-  const existing = ['AGENTS.md', 'CLAUDE.md'].filter((f) => fs.existsSync(path.join(project, f)));
+if (options.shared) {
+  const existing = ['AGENTS.md', 'CLAUDE.md'].filter((f) => fs.existsSync(path.join(PROJECT, f)));
   for (const f of existing.length ? existing : ['AGENTS.md']) writeBlock(f);
   log('Heads up: AGENTS.md/CLAUDE.md are usually tracked, so the KanFlash section will be committed to the project.');
 } else {
-  const file = customFile || 'CLAUDE.local.md';
+  const file = options.file || DEFAULT_FILE;
   writeBlock(file);
   excludes.push(file);
 }
 
-// 4. Claude Code hook (local file, not tracked)
-if (!has('--no-hook')) {
-  const dir = path.join(project, '.claude');
-  const file = path.join(dir, 'settings.local.json');
-  let settings = {};
-  try {
-    settings = JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch {}
-  settings.hooks ||= {};
-  const wanted = [
-    ['SessionStart', `${cli} hook start`],
-    ['UserPromptSubmit', `${cli} hook prompt`],
-    // PostToolUse only feeds the Stop nudge, so --no-stop skips both
-    ...(has('--no-stop') ? [] : [
-      ['PostToolUse', `${cli} hook tool`, 'Bash|PowerShell'],
-      ['Stop', `${cli} hook stop`],
-    ]),
-  ];
-  let changed = false;
-  // older versions ran "list" on session start: remove it, or the board would be printed twice
-  const before = settings.hooks.SessionStart || [];
-  if (before.some((g) => g.hooks?.some((h) => h.command === `${cli} list`))) {
-    settings.hooks.SessionStart = before
-      .map((g) => ({ ...g, hooks: (g.hooks || []).filter((h) => h.command !== `${cli} list`) }))
-      .filter((g) => g.hooks.length);
-    changed = true;
-  }
-  for (const [event, command, matcher] of wanted) {
-    const list = (settings.hooks[event] ||= []);
-    if (!list.some((g) => g.hooks?.some((h) => h.command === command))) {
-      list.push({ ...(matcher && { matcher }), hooks: [{ type: 'command', command }] });
-      changed = true;
-    }
-  }
-  if (changed) {
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(file, JSON.stringify(settings, null, 2) + '\n');
-    log('Added Claude Code hooks to .claude/settings.local.json (board on startup, reminder per message, per-session stale-card nudge).');
-  }
-  excludes.push('.claude/settings.local.json');
+// 4. Claude Code hooks (local file, not tracked)
+if (applyHooks(settings, options.hooks)) {
+  writeSettings(settings);
+  log(`Claude Code hooks updated in ${SETTINGS}.`);
 }
+const on = Object.keys(options.hooks).filter((k) => options.hooks[k]);
+log(`Hooks: ${on.join(', ') || 'none'} (change with "${cli} hooks on|off").`);
+if (on.length) excludes.push(SETTINGS);
+saveOptions(options);
 
-// 2 (apply)
-if (fs.existsSync(gitDir) && fs.statSync(gitDir).isDirectory()) {
-  const exFile = path.join(gitDir, 'info', 'exclude');
-  fs.mkdirSync(path.dirname(exFile), { recursive: true });
-  let ex = fs.existsSync(exFile) ? fs.readFileSync(exFile, 'utf8') : '';
-  const missing = excludes.filter((e) => !ex.split(/\r?\n/).includes(e));
-  if (missing.length) {
-    ex += (ex && !ex.endsWith('\n') ? '\n' : '') + '# KanFlash (local)\n' + missing.join('\n') + '\n';
-    fs.writeFileSync(exFile, ex);
-    log(`Hidden from git: ${missing.join(', ')} (via .git/info/exclude)`);
-  }
-} else {
-  log(`No .git folder in ${project}. If you create the repository later, run setup again or add ${excludes.join(' ')} to .git/info/exclude.`);
+// 5. hide from the project's git
+const added = ensureExcluded(excludes);
+if (added === null) {
+  log(`No .git folder in ${PROJECT}. If you create the repository later, run setup again or add ${excludes.join(' ')} to .git/info/exclude.`);
+} else if (added.length) {
+  log(`Hidden from git: ${added.join(', ')} (via .git/info/exclude)`);
 }
 
 console.log(`\nDone! Open the board with:  ${cli} serve --open`);

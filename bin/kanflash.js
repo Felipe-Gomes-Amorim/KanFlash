@@ -1,7 +1,5 @@
 #!/usr/bin/env node
 // KanFlash CLI. Built to be used by people and by the project's AI alike.
-import fs from 'node:fs';
-import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import {
   loadBoard, saveBoard, findCard, findColumn,
@@ -11,6 +9,7 @@ import {
   BOARD_FILE, ROOT,
 } from '../core/board.js';
 import { runHook } from '../core/hooks.js';
+import { hooksCommand, isRepository } from '../core/install.js';
 import { boardText, compactBoard, cardText, cardJson } from '../core/format.js';
 
 const HELP = `KanFlash - a kanban board for you and your AI
@@ -47,6 +46,9 @@ Server
   kanflash serve [--port 4545] [--open]       open the web UI
   kanflash update                             download the latest KanFlash (your board and background are kept)
 
+Claude Code hooks
+  kanflash hooks status|on|off [start|prompt|stop]   see or switch the hooks of this project
+
 <id> accepts "3" or "#3". <column> accepts the column name or id.
 <p> is a MoSCoW priority: must, should, could or wont. Put flags after the other arguments.
 Data file: ${BOARD_FILE}`;
@@ -55,7 +57,7 @@ function parse(argv) {
   const pos = [];
   const flags = {};
   const multi = new Set(['check']);
-  const bools = new Set(['all', 'full', 'json', 'force', 'open']); // never take a value
+  const bools = new Set(['all', 'full', 'json', 'force', 'open', 'kanflash']); // never take a value
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a.startsWith('--')) {
@@ -85,7 +87,7 @@ async function main() {
 
   if (cmd === 'update') {
     // only for an installed copy (<project>/.kanflash); a development clone should use git pull
-    if (fs.existsSync(path.join(ROOT, '.git')) || path.basename(ROOT) === 'KanFlash') {
+    if (isRepository()) {
       throw new Error('This looks like the KanFlash repository itself. Use "git pull" here; "update" is for copies installed inside a project.');
     }
     const run = (c) => spawnSync(c, { cwd: ROOT, stdio: 'inherit', shell: true });
@@ -102,6 +104,8 @@ async function main() {
     await import('../server/server.js');
     return;
   }
+
+  if (cmd === 'hooks') return console.log(hooksCommand(pos[0], pos[1]));
 
   // hooks run before loadBoard: they must never fail nor create files on their own
   if (cmd === 'hook') return runHook(pos[0]);
