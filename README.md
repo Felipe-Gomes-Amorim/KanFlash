@@ -111,6 +111,18 @@ node .kanflash/bin/kanflash.js help             # every command
 
 Each project gets its own `data/board.json` (and `data/background.jpg` if you set a background). To keep the board somewhere else, set `KANFLASH_BOARD=/path/to/board.json`.
 
+## Cost guard (optional, for all your projects)
+
+A separate user-level hook that warns you, without blocking, when a session is getting expensive: the context is above 150k tokens, or it is above 100k and you were away longer than the prompt cache lasts. It warns at most once per session for each reason and suggests `/compact` or `/clear`.
+
+```bash
+node scripts/setup-global.js --dry-run     # see what it would change
+node scripts/setup-global.js               # install into ~/.claude (settings.json is backed up first)
+node scripts/setup-global.js --uninstall
+```
+
+It only adds its own `UserPromptSubmit` hook; your other hooks and status line are untouched. Settings (environment variables): `KANFLASH_GUARD_CTX` (150000), `KANFLASH_GUARD_IDLE_CTX` (100000) and `KANFLASH_GUARD_IDLE_MIN`. Without the last one, the cache lifetime comes from Claude Code's `promptCacheTtl`, else from what the session transcript shows was cached (5 minutes or 1 hour), else 5 minutes. The guard reads the session transcript, whose format Anthropic does not document, so a future Claude Code version may silence it.
+
 ## Development
 
 ```bash
