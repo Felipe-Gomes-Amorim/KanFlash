@@ -80,7 +80,7 @@ if (!has('--no-hook')) {
   } catch {}
   settings.hooks ||= {};
   const wanted = [
-    ['SessionStart', `${cli} list`],
+    ['SessionStart', `${cli} hook start`],
     ['UserPromptSubmit', `${cli} hook prompt`],
     // PostToolUse only feeds the Stop nudge, so --no-stop skips both
     ...(has('--no-stop') ? [] : [
@@ -89,6 +89,14 @@ if (!has('--no-hook')) {
     ]),
   ];
   let changed = false;
+  // older versions ran "list" on session start: remove it, or the board would be printed twice
+  const before = settings.hooks.SessionStart || [];
+  if (before.some((g) => g.hooks?.some((h) => h.command === `${cli} list`))) {
+    settings.hooks.SessionStart = before
+      .map((g) => ({ ...g, hooks: (g.hooks || []).filter((h) => h.command !== `${cli} list`) }))
+      .filter((g) => g.hooks.length);
+    changed = true;
+  }
   for (const [event, command, matcher] of wanted) {
     const list = (settings.hooks[event] ||= []);
     if (!list.some((g) => g.hooks?.some((h) => h.command === command))) {

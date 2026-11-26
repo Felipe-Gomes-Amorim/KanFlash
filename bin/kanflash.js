@@ -8,16 +8,19 @@ import {
   addCard, moveCard, editCard, removeCard,
   addItem, setItemDone, removeItem,
   addColumn, renameColumn, removeColumn, moveColumn, setColumnLimit, nextCard, findDoneColumn,
-  PRIORITY_LABEL, BOARD_FILE, ROOT,
+  BOARD_FILE, ROOT,
 } from '../core/board.js';
 import { runHook } from '../core/hooks.js';
+import { boardText, compactBoard, cardText, cardJson } from '../core/format.js';
 
 const HELP = `KanFlash - a kanban board for you and your AI
 
 Read
-  kanflash list [--col <column>] [--all] [--json]   show the board (the Done column shows only its 3 newest cards unless --all)
-  kanflash show <id> [--json]                 show one card in full
-  kanflash next                               the card to pick up next (highest priority in the 1st column)
+  kanflash list [--col <column>] [--json]     show the board: 10 cards per column, 3 newest in Done, short titles
+                [--all] [--limit <n>]         every card, or n per column
+                [--full]                      full titles (with --json: the complete board)
+  kanflash show <id> [--json] [--full]        show one card (--full: the whole description)
+  kanflash next [--full]                      the card to pick up next (highest priority in the 1st column)
 
 Cards
   kanflash add "title" [--col <column>] [--desc "text"] [--check "item"]... [--priority <p>]
@@ -52,12 +55,13 @@ function parse(argv) {
   const pos = [];
   const flags = {};
   const multi = new Set(['check']);
+  const bools = new Set(['all', 'full', 'json', 'force', 'open']); // never take a value
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a.startsWith('--')) {
       const key = a.slice(2);
       const next = argv[i + 1];
-      const isBool = next === undefined || next.startsWith('--');
+      const isBool = bools.has(key) || next === undefined || next.startsWith('--');
       const val = isBool ? true : next;
       if (!isBool) i++;
       if (multi.has(key)) (flags[key] ||= []).push(val);
@@ -65,39 +69,6 @@ function parse(argv) {
     } else pos.push(a);
   }
   return { pos, flags };
-}
-
-function cardLine(c) {
-  const total = c.checklist.length;
-  const done = c.checklist.filter((i) => i.done).length;
-  const prio = c.priority ? ` (${PRIORITY_LABEL[c.priority]})` : '';
-  return `#${c.id}${prio} ${c.title}${total ? `  [${done}/${total}]` : ''}${c.description ? '  …' : ''}`;
-}
-
-const DONE_SHOWN = 3;
-
-function printBoard(board, only, all) {
-  console.log(`# ${board.name}`);
-  const cols = only ? [findColumn(board, only)] : board.columns;
-  for (const col of cols) {
-    const hidden = col === findDoneColumn(board) && !only && !all ? Math.max(0, col.cards.length - DONE_SHOWN) : 0;
-    const limit = col.wip ? `/${col.wip}${col.cards.length > col.wip ? ', over the limit' : ''}` : '';
-    console.log(`\n## ${col.title} (${col.cards.length}${limit})`);
-    if (!col.cards.length) console.log('  (empty)');
-    if (hidden) console.log(`  (+${hidden} older, use --all)`);
-    for (const c of col.cards.slice(hidden)) console.log('  ' + cardLine(c));
-  }
-}
-
-function printCard(card, col) {
-  console.log(`#${card.id} ${card.title}`);
-  console.log(`Column: ${col.title}`);
-  console.log(`Priority: ${card.priority ? PRIORITY_LABEL[card.priority] : '(none)'}`);
-  console.log(`Description: ${card.description || '(none)'}`);
-  if (card.checklist.length) {
-    console.log('Checklist:');
-    for (const i of card.checklist) console.log(`  ${i.id}. [${i.done ? 'x' : ' '}] ${i.text}`);
-  }
 }
 
 const need = (v, msg) => {
@@ -141,18 +112,22 @@ async function main() {
   switch (cmd) {
     case 'list':
     case 'ls':
-      if (flags.json) return console.log(JSON.stringify(board, null, 2));
-      return printBoard(board, str(flags.col) || undefined, !!flags.all);
+    {
+      const opts = { only: str(flags.col) || undefined, all: !!flags.all, full: !!flags.full, limit: flags.limit };
+      if (!flags.json) return console.log(boardText(board, opts));
+      return console.log(flags.full ? JSON.stringify(board, null, 2) : JSON.stringify(compactBoard(board, opts)));
+    }
 
     case 'show': {
       const { card, col } = findCard(board, need(pos[0], 'Usage: kanflash show <id>'));
-      return flags.json ? console.log(JSON.stringify({ column: col.title, ...card }, null, 2)) : printCard(card, col);
+      const opts = { full: !!flags.full };
+      return console.log(flags.json ? JSON.stringify(cardJson(card, col, opts), null, 2) : cardText(card, col, opts));
     }
 
     case 'next': {
       const n = nextCard(board);
       if (!n) return console.log(`Nothing to pick up in "${board.columns[0]?.title}" (empty, or only "won't do" cards).`);
-      return printCard(n.card, n.col);
+      return console.log(cardText(n.card, n.col, { full: !!flags.full }));
     }
 
     case 'add': {

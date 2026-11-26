@@ -2,7 +2,8 @@
 // Golden rule: a hook never breaks the session. Anything unexpected means "print nothing, exit 0".
 import fs from 'node:fs';
 import path from 'node:path';
-import { BOARD_FILE, normalize, findColumn, findDoneColumn, nextCard } from './board.js';
+import { ROOT, BOARD_FILE, normalize, loadBoard, findColumn, findDoneColumn, nextCard } from './board.js';
+import { brief, boardText, boardCounts, maxCards } from './format.js';
 
 const SESSIONS = path.join(path.dirname(BOARD_FILE), 'sessions');
 const REMIND_EVERY = 5;
@@ -78,10 +79,27 @@ function saveState(file, state) {
   if (isNew) removeOldSessions();
 }
 
-const brief = (c) => `#${c.id} ${c.title}${c.checklist.length ? ` [${c.checklist.filter((i) => i.done).length}/${c.checklist.length}]` : ''}`;
+/** "#1 A; #2 B; +3 cards" */
+function briefList(cards) {
+  const max = maxCards();
+  const shown = cards.slice(0, max).map(brief);
+  if (cards.length > max) shown.push(`+${cards.length - max} cards`);
+  return shown.join('; ');
+}
 
 const add = (list, id) => (list.includes(id) ? list : [...list, id]);
 const drop = (list, id) => list.filter((x) => x !== id);
+
+// SessionStart: the board. A resumed or forked session already has it in context, so one line is enough.
+function start(input) {
+  // a brand new install has no board yet: create it (the only hook that writes the board)
+  const board = fs.existsSync(BOARD_FILE) ? readBoard() : loadBoard();
+  if (input.source === 'resume' || input.source === 'fork') {
+    const list = `node ${path.basename(ROOT)}/bin/kanflash.js list`;
+    return console.log(`[KanFlash] ${boardCounts(board)}. Run "${list}" to see the cards.`);
+  }
+  console.log(boardText(board));
+}
 
 // UserPromptSubmit: one line of context, only when it changes or every REMIND_EVERY messages.
 function prompt(input) {
@@ -89,7 +107,7 @@ function prompt(input) {
   const doing = doingColumn(board)?.cards || [];
   const nxt = nextCard(board);
   const parts = [];
-  if (doing.length) parts.push(`In progress: ${doing.map(brief).join('; ')}`);
+  if (doing.length) parts.push(`In progress: ${briefList(doing)}`);
   if (nxt) parts.push(`Next: ${brief(nxt.card)}`);
   const line = `[KanFlash] ${parts.join(' | ') || 'board empty'}. Keep the board in sync (start/check/done).`;
 
@@ -151,11 +169,11 @@ function stop(input) {
   if (!stale.length) return;
   console.log(JSON.stringify({
     decision: 'block',
-    reason: `KanFlash: you started ${stale.map(brief).join('; ')} and did not update it this turn. If you worked on it, update it now (check items, done, or edit). Otherwise just stop.`,
+    reason: `KanFlash: you started ${briefList(stale)} and did not update it this turn. If you worked on it, update it now (check items, done, or edit). Otherwise just stop.`,
   }));
 }
 
-const HOOKS = { prompt, tool, stop };
+const HOOKS = { start, prompt, tool, stop };
 
 export function runHook(kind) {
   try {

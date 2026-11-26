@@ -36,7 +36,7 @@ The cost of KanFlash itself is small and measured from the real output sizes:
 | Item | Size |
 | --- | --- |
 | AI instructions (once per session) | ~260 tokens |
-| Board at session start (`list`) | ~60-150 tokens (the Done column shows only its 3 newest cards) |
+| Board at session start | ~60-150 tokens on a small board; capped at 10 cards per column (3 in Done) with short titles. One line when a session is resumed |
 | Per-message reminder | ~40 tokens, and only when it changes or every 5th message |
 | A typical task (`list`, `start`, a few `check`, `done`) | ~600 tokens |
 

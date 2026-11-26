@@ -9,4 +9,6 @@
 
 Priorities (MoSCoW): `must`, `should`, `could`, `wont`. Never change one the user set. Don't delete cards the user made. Never edit `board.json` by hand.
 
-Other commands: `show <id>`, `move <id> <col>`, `edit <id> --title/--desc/--priority`, `rm <id>`, `uncheck`, `rm-item`, `list --all`, `col-add|col-rename|col-rm|col-move|col-limit`. Run `{{CLI}} help` for details.
+Long output is shortened: `list --all` shows hidden cards. Run `show <id> --full` before rewriting a description, or you would save the shortened text.
+
+Other commands: `show <id>`, `move <id> <col>`, `edit <id> --title/--desc/--priority`, `rm <id>`, `uncheck`, `rm-item`, `col-add|col-rename|col-rm|col-move|col-limit`. Run `{{CLI}} help` for details.
