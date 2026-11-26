@@ -1,4 +1,4 @@
-// What KanFlash writes into the host project: its Claude Code hooks and the install options.
+// What KanFlash writes into the host project: its Claude Code hooks and subagents, and the install options.
 // Used by scripts/setup.js and by `kanflash hooks`.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -166,7 +166,7 @@ function inferOptions(settings) {
   // instructions but no hook at all: it was installed with --no-hook
   else if (!found.length && (file || shared)) hooks = { start: false, prompt: false, stop: false };
 
-  return { hooks, file: file || DEFAULT_FILE, shared };
+  return { hooks, file: file || DEFAULT_FILE, shared, agents: true };
 }
 
 /** The stored install options, or the inferred ones. */
@@ -177,6 +177,7 @@ export function loadOptions(settings) {
       hooks: { start: true, prompt: true, stop: true, ...saved.hooks },
       file: saved.file || DEFAULT_FILE,
       shared: !!saved.shared,
+      agents: saved.agents !== false,
     };
   } catch {
     return inferOptions(settings);
@@ -186,6 +187,39 @@ export function loadOptions(settings) {
 export function saveOptions(options) {
   fs.mkdirSync(path.dirname(OPTIONS_FILE), { recursive: true });
   fs.writeFileSync(OPTIONS_FILE, JSON.stringify(options, null, 2) + '\n');
+}
+
+// a subagent file carrying this line is ours to update or remove; without it, it belongs to the user
+const AGENT_MARK = 'managed-by: kanflash';
+const AGENT_TEMPLATES = path.join(ROOT, 'templates', 'claude', 'agents');
+
+/**
+ * Copies the subagents to .claude/agents/ (or removes our copies when disabled). Files of the user are left alone.
+ * Returns { managed, changed, skipped }: paths relative to the project.
+ */
+export function syncAgents(enabled) {
+  const result = { managed: [], changed: [], skipped: [] };
+  for (const name of fs.readdirSync(AGENT_TEMPLATES)) {
+    const relative = `.claude/agents/${name}`;
+    const target = path.join(PROJECT, relative);
+    const exists = fs.existsSync(target);
+    const current = exists ? read(target) : '';
+    if (exists && !current.includes(AGENT_MARK)) {
+      if (enabled) result.skipped.push(relative);
+    } else if (enabled) {
+      const template = fs.readFileSync(path.join(AGENT_TEMPLATES, name), 'utf8');
+      if (current !== template) {
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, template);
+        result.changed.push(relative);
+      }
+      result.managed.push(relative);
+    } else if (exists) {
+      fs.rmSync(target);
+      result.changed.push(relative);
+    }
+  }
+  return result;
 }
 
 /** True in the KanFlash repository itself, where there is no host project to change. */

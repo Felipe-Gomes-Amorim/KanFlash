@@ -69,7 +69,9 @@ node .kanflash/scripts/setup.js
 - writes instructions for the AI to `CLAUDE.local.md` (also hidden), so it reviews the board before working and updates it afterwards;
 - adds Claude Code hooks to `.claude/settings.local.json`: `SessionStart` (shows the board), `UserPromptSubmit` (a one-line reminder with the card in progress and the next one, about 40 tokens; sent when that changes and otherwise every 5th message), `PostToolUse` on shell commands (silently records which cards each session starts and updates) and `Stop` (asks a session once to update a card it started and did not touch during the turn; sessions that started nothing are never interrupted).
 
-Options: `--file AGENTS.md` (another instructions file, e.g. for Codex or Cursor), `--shared` (write to the tracked `AGENTS.md`/`CLAUDE.md` instead), `--no-hook` (no hooks at all), `--no-stop` (skip the `Stop` nudge and the `PostToolUse` hook that feeds it), `--build` (force a rebuild).
+Options: `--file AGENTS.md` (another instructions file, e.g. for Codex or Cursor), `--shared` (write to the tracked `AGENTS.md`/`CLAUDE.md` instead), `--no-hook` (no hooks at all), `--no-stop` (skip the `Stop` nudge and the `PostToolUse` hook that feeds it), `--no-agents` / `--agents` (see below), `--build` (force a rebuild).
+
+`setup` also copies a small read-only subagent to `.claude/agents/varredor.md`: it runs on a cheaper model (Haiku) and can only read and search (`Read`, `Grep`, `Glob`), so broad searches stay out of your main context. A file of yours with that name is never overwritten; to customize the installed one, delete its `managed-by: kanflash` line. `--no-agents` removes it.
 
 The options are remembered in `data/install.json`, so `update` respects them. To see or switch the hooks later:
 

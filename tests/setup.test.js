@@ -62,7 +62,7 @@ test('installs each hook once, marked, with a matcher only on PostToolUse', () =
   const { hooks } = p.settings();
   assert.equal(hooks.PostToolUse[0].matcher, 'Bash|PowerShell');
   for (const event of ['SessionStart', 'UserPromptSubmit', 'Stop']) assert.equal('matcher' in hooks[event][0], false);
-  assert.deepEqual(p.read('.git/info/exclude').trim().split('\n'), ['# KanFlash (local)', '.kanflash/', 'CLAUDE.local.md', '.claude/settings.local.json']);
+  assert.deepEqual(p.read('.git/info/exclude').trim().split('\n'), ['# KanFlash (local)', '.kanflash/', 'CLAUDE.local.md', '.claude/settings.local.json', '.claude/agents/varredor.md']);
 });
 
 test('updates its own hooks in place and leaves everything else alone', () => {
@@ -190,4 +190,48 @@ test('hooks rejects unknown names', () => {
   const r = p.node('bin/kanflash.js', ['hooks', 'off', 'nope']);
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /Usage/);
+});
+
+const AGENT = '.claude/agents/varredor.md';
+
+test('installs the read-only subagent on the cheap model', () => {
+  const p = project();
+  p.setup();
+  const [, header] = p.read(AGENT).split('---');
+  assert.match(header, /^name: varredor$/m);
+  assert.match(header, /^tools: Read, Grep, Glob$/m);
+  assert.match(header, /^model: haiku$/m);
+});
+
+test('updates a managed subagent but keeps one the user owns', () => {
+  const p = project();
+  p.setup();
+  const original = p.read(AGENT);
+  p.write(AGENT, original + 'stale');
+  p.setup();
+  assert.equal(p.read(AGENT), original);
+
+  p.write(AGENT, 'my own agent');
+  assert.match(p.setup(), /Kept your own file/);
+  p.setup('--no-agents');
+  assert.equal(p.read(AGENT), 'my own agent');
+});
+
+test('--no-agents removes the subagent, is remembered, and --agents brings it back', () => {
+  const p = project();
+  p.setup();
+  p.setup('--no-agents');
+  assert.equal(p.read(AGENT), null);
+  p.cli('hooks', 'off', 'stop');
+  p.setup();
+  assert.equal(p.read(AGENT), null);
+  p.setup('--agents');
+  assert.notEqual(p.read(AGENT), null);
+});
+
+test('a user file with the same name is not hidden from git', () => {
+  const p = project();
+  p.write(AGENT, 'my own agent');
+  p.setup();
+  assert.doesNotMatch(p.read('.git/info/exclude'), /varredor/);
 });
