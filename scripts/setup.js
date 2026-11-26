@@ -7,7 +7,8 @@
 // - hides .kanflash/ (and generated files) from the project's git via .git/info/exclude
 //   (a local-only rule: nothing is pushed to the project's remote)
 // - writes the AI instructions to CLAUDE.local.md (or --file, or --shared for the tracked AGENTS.md/CLAUDE.md)
-// - adds Claude Code hooks: SessionStart (prints the board), UserPromptSubmit (one-line reminder), Stop (nudges if a card was left stale)
+// - adds Claude Code hooks: SessionStart (prints the board), UserPromptSubmit (one-line reminder),
+//   PostToolUse (records which cards each session works on) and Stop (nudges that session if it left one stale)
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -81,20 +82,24 @@ if (!has('--no-hook')) {
   const wanted = [
     ['SessionStart', `${cli} list`],
     ['UserPromptSubmit', `${cli} hook prompt`],
-    ...(has('--no-stop') ? [] : [['Stop', `${cli} hook stop`]]),
+    // PostToolUse only feeds the Stop nudge, so --no-stop skips both
+    ...(has('--no-stop') ? [] : [
+      ['PostToolUse', `${cli} hook tool`, 'Bash|PowerShell'],
+      ['Stop', `${cli} hook stop`],
+    ]),
   ];
   let changed = false;
-  for (const [event, command] of wanted) {
+  for (const [event, command, matcher] of wanted) {
     const list = (settings.hooks[event] ||= []);
     if (!list.some((g) => g.hooks?.some((h) => h.command === command))) {
-      list.push({ hooks: [{ type: 'command', command }] });
+      list.push({ ...(matcher && { matcher }), hooks: [{ type: 'command', command }] });
       changed = true;
     }
   }
   if (changed) {
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(file, JSON.stringify(settings, null, 2) + '\n');
-    log('Added Claude Code hooks to .claude/settings.local.json (board on startup, reminder per message, stale-card nudge).');
+    log('Added Claude Code hooks to .claude/settings.local.json (board on startup, reminder per message, per-session stale-card nudge).');
   }
   excludes.push('.claude/settings.local.json');
 }

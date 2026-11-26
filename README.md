@@ -24,7 +24,7 @@ Everything lives in a single `board.json` file: no database, no external service
 - **Updates it as it goes**: `start`, `check`, `done`, `add`, `edit`, `move`... through a CLI with short outputs.
 - **Picks what to do next**: `kanflash next` returns the highest-priority card in the first column, so you never have to answer "what's next?" again.
 - **Respects your limits**: it refuses to move a card into a full column (WIP limit) unless it is told to force it.
-- **Gets nudged when it forgets**: if a card is still in progress and the board was not touched during a turn, a `Stop` hook asks the AI once to update it (never loops, optional with `--no-stop`).
+- **Gets nudged when it forgets**: if a session leaves a card it started untouched, a `Stop` hook asks it once to update it (never loops, never interrupts other sessions, optional with `--no-stop`).
 - **Any AI that reads an instructions file**: Claude Code gets hooks; for Codex, Cursor and others use `--file AGENTS.md`.
 
 ## Token savings
@@ -67,9 +67,9 @@ node .kanflash/scripts/setup.js
 - uses the prebuilt site in `dist/` (no `npm install`, no `node_modules`: about 0.5 MB on disk);
 - hides `.kanflash/` from the project's git using `.git/info/exclude` (a **local** rule, nothing is pushed to the project's remote);
 - writes instructions for the AI to `CLAUDE.local.md` (also hidden), so it reviews the board before working and updates it afterwards;
-- adds three Claude Code hooks to `.claude/settings.local.json`: `SessionStart` (shows the board), `UserPromptSubmit` (a one-line reminder with the card in progress and the next one, about 40 tokens; sent when that changes and otherwise every 5th message) and `Stop` (nudges once if a card is still in progress and the board was not touched during the turn).
+- adds Claude Code hooks to `.claude/settings.local.json`: `SessionStart` (shows the board), `UserPromptSubmit` (a one-line reminder with the card in progress and the next one, about 40 tokens; sent when that changes and otherwise every 5th message), `PostToolUse` on shell commands (silently records which cards each session starts and updates) and `Stop` (asks a session once to update a card it started and did not touch during the turn; sessions that started nothing are never interrupted).
 
-Options: `--file AGENTS.md` (another instructions file, e.g. for Codex or Cursor), `--shared` (write to the tracked `AGENTS.md`/`CLAUDE.md` instead), `--no-hook` (no hooks at all), `--no-stop` (skip only the `Stop` nudge), `--build` (force a rebuild).
+Options: `--file AGENTS.md` (another instructions file, e.g. for Codex or Cursor), `--shared` (write to the tracked `AGENTS.md`/`CLAUDE.md` instead), `--no-hook` (no hooks at all), `--no-stop` (skip the `Stop` nudge and the `PostToolUse` hook that feeds it), `--build` (force a rebuild).
 
 No `degit`? `git clone --depth 1 https://github.com/Felipe-Gomes-Amorim/KanFlash .kanflash && rm -rf .kanflash/.git` does the same.
 

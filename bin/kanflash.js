@@ -10,6 +10,7 @@ import {
   addColumn, renameColumn, removeColumn, moveColumn, setColumnLimit, nextCard, findDoneColumn,
   PRIORITY_LABEL, BOARD_FILE, ROOT,
 } from '../core/board.js';
+import { runHook } from '../core/hooks.js';
 
 const HELP = `KanFlash - a kanban board for you and your AI
 
@@ -88,52 +89,6 @@ function printBoard(board, only, all) {
   }
 }
 
-// ---- Claude Code hooks (see scripts/setup.js) ----
-const STAMP = path.join(path.dirname(BOARD_FILE), '.prompt-stamp');
-const STATE = path.join(path.dirname(BOARD_FILE), '.prompt-state');
-const REMIND_EVERY = 5;
-
-function readStdin() {
-  try {
-    return JSON.parse(fs.readFileSync(0, 'utf8') || '{}');
-  } catch {
-    return {};
-  }
-}
-
-function runHook(kind, board) {
-  const doing = board.columns.length > 1 && board.columns[1] !== findDoneColumn(board) ? board.columns[1].cards : [];
-  const brief = (c) => `#${c.id} ${c.title}${c.checklist.length ? ` [${c.checklist.filter((i) => i.done).length}/${c.checklist.length}]` : ''}`;
-  if (kind === 'prompt') {
-    try { fs.writeFileSync(STAMP, String(Date.now())); } catch {}
-    const nxt = nextCard(board);
-    const parts = [];
-    if (doing.length) parts.push(`In progress: ${doing.map(brief).join('; ')}`);
-    if (nxt) parts.push(`Next: ${brief(nxt.card)}`);
-    const line = `[KanFlash] ${parts.join(' | ') || 'board empty'}. Keep the board in sync (start/check/done).`;
-    // Stay quiet while nothing changed, but repeat every REMIND_EVERY messages so the AI does not forget the board.
-    let state = {};
-    try { state = JSON.parse(fs.readFileSync(STATE, 'utf8')); } catch {}
-    const quiet = state.line === line && (state.quiet || 0) + 1 < REMIND_EVERY;
-    try { fs.writeFileSync(STATE, JSON.stringify({ line, quiet: quiet ? state.quiet + 1 : 0 })); } catch {}
-    if (!quiet) console.log(line);
-    return;
-  }
-  if (kind === 'stop') {
-    const input = readStdin();
-    if (input.stop_hook_active || !doing.length) return; // never loop; nothing open
-    let stamp = 0;
-    try { stamp = Number(fs.readFileSync(STAMP, 'utf8')); } catch {}
-    let touched = false;
-    try { touched = fs.statSync(BOARD_FILE).mtimeMs > stamp; } catch {}
-    if (touched) return; // the board changed during this turn
-    console.log(JSON.stringify({
-      decision: 'block',
-      reason: `KanFlash: ${doing.map(brief).join('; ')} is still in progress and the board was not updated this turn. If you did work on it, update it now (check items, done, or edit). If this turn was unrelated, just stop.`,
-    }));
-  }
-}
-
 function printCard(card, col) {
   console.log(`#${card.id} ${card.title}`);
   console.log(`Column: ${col.title}`);
@@ -177,10 +132,11 @@ async function main() {
     return;
   }
 
+  // hooks run before loadBoard: they must never fail nor create files on their own
+  if (cmd === 'hook') return runHook(pos[0]);
+
   const board = loadBoard();
   const save = () => saveBoard(board);
-
-  if (cmd === 'hook') return runHook(pos[0], board);
 
   switch (cmd) {
     case 'list':
