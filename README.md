@@ -31,14 +31,26 @@ Everything lives in a single `board.json` file: no database, no external service
 
 A board is memory the AI does not have to rebuild. Without one, every "what's next?" makes the AI reread git history and files; with one, it reads about 100 tokens.
 
-The cost of KanFlash itself is small and measured from the real output sizes:
+### What KanFlash puts in the context
 
-| Item | Size |
+| Item | Size (about 4 bytes per token) |
 | --- | --- |
-| AI instructions (once per session) | ~260 tokens |
-| Board at session start | ~60-150 tokens on a small board; capped at 10 cards per column (3 in Done) with short titles. One line when a session is resumed |
-| Per-message reminder | ~40 tokens, and only when it changes or every 5th message |
-| A typical task (`list`, `start`, a few `check`, `done`) | ~600 tokens |
+| AI instructions, once per session | ~1.3 KB |
+| Board at session start | ~0.2 KB with 4 cards, ~1.9 KB with 30; one line (~0.1 KB) when a session is resumed |
+| Per-message reminder | ~0.15 KB on a small board, sent only when it changes or every 5th message |
+| Description of the `varredor` subagent, once per session | ~0.2 KB |
+
+Output is capped so a growing board stays cheap: 10 cards per column (3 in Done), titles of 80 characters and descriptions of 500, with `--all` and `--full` to see the rest. Measured on a test board with 30 cards and long descriptions, compared with the version before the caps:
+
+| Output | Before | Now | Change |
+| --- | --- | --- | --- |
+| `list --json` | 46,325 bytes | 2,480 bytes | **-95%** |
+| Board when a session is resumed | 2,546 bytes | 106 bytes | **-96%** |
+| `show` / `next` (long description) | 1,673 bytes | 733 bytes | **-56%** |
+| `show --json` | 1,982 bytes | 1,040 bytes | **-48%** |
+| `list` / board at session start | 2,546 bytes | 1,887 bytes | **-26%** |
+
+### Simulated effect on a whole project
 
 Estimated total for a small project (120 messages, 25 tasks, 10 sessions), median of 20,000 simulated runs:
 
@@ -51,7 +63,7 @@ Estimated total for a small project (120 messages, 25 tasks, 10 sessions), media
 
 KanFlash itself costs about 38k of those 73k (roughly 320 tokens per message). The rest of the saving comes from cheaper "what's next?" answers (scenarios 1 and 2) and from less rework when the AI knows what is done and what is a priority (scenario 3).
 
-**These are estimates, not measurements.** The KanFlash overhead is solid, but the benefits rest on assumptions: that rebuilding the project state without a board costs about 4k tokens (range 2k-9k), and that the AI goes in the wrong direction on about 25% of tasks without a board and about 6% with one. If the question costs less than ~1.5k tokens, scenario 1 breaks even, and in a tiny or one-session project the fixed overhead may not pay off. You can change every assumption in [`docs/cost-model.py`](docs/cost-model.py) and rerun it, or compare the `/cost` of the same task in a project with and without KanFlash.
+**These are estimates from a simulation, not measurements.** It was run before the output caps and the per-session `Stop` hook, and has not been rerun. The sizes above are measured, but the benefits rest on assumptions: that rebuilding the project state without a board costs about 4k tokens (range 2k-9k), and that the AI goes in the wrong direction on about 25% of tasks without a board and about 6% with one. If the question costs less than ~1.5k tokens, scenario 1 breaks even, and in a tiny or one-session project the fixed overhead may not pay off. You can change every assumption in [`docs/cost-model.py`](docs/cost-model.py) and rerun it, or compare the `/cost` of the same task in a project with and without KanFlash.
 
 ## Install into a project
 
@@ -67,7 +79,7 @@ node .kanflash/scripts/setup.js
 - uses the prebuilt site in `dist/` (no `npm install`, no `node_modules`: about 0.5 MB on disk);
 - hides `.kanflash/` from the project's git using `.git/info/exclude` (a **local** rule, nothing is pushed to the project's remote);
 - writes instructions for the AI to `CLAUDE.local.md` (also hidden), so it reviews the board before working and updates it afterwards;
-- adds Claude Code hooks to `.claude/settings.local.json`: `SessionStart` (shows the board), `UserPromptSubmit` (a one-line reminder with the card in progress and the next one, about 40 tokens; sent when that changes and otherwise every 5th message), `PostToolUse` on shell commands (silently records which cards each session starts and updates) and `Stop` (asks a session once to update a card it started and did not touch during the turn; sessions that started nothing are never interrupted).
+- adds Claude Code hooks to `.claude/settings.local.json`: `SessionStart` (shows the board, or one line when a session is resumed), `UserPromptSubmit` (a one-line reminder with the card in progress and the next one, sent when that changes and otherwise every 5th message), `PostToolUse` on shell commands (silently records which cards each session starts and updates) and `Stop` (asks a session once to update a card it started and did not touch during the turn; sessions that started nothing are never interrupted).
 
 Options: `--file AGENTS.md` (another instructions file, e.g. for Codex or Cursor), `--shared` (write to the tracked `AGENTS.md`/`CLAUDE.md` instead), `--no-hook` (no hooks at all), `--no-stop` (skip the `Stop` nudge and the `PostToolUse` hook that feeds it), `--no-agents` / `--agents` (see below), `--build` (force a rebuild).
 
@@ -116,9 +128,9 @@ Each project gets its own `data/board.json` (and `data/background.jpg` if you se
 A separate user-level hook that warns you, without blocking, when a session is getting expensive: the context is above 150k tokens, or it is above 100k and you were away longer than the prompt cache lasts. It warns at most once per session for each reason and suggests `/compact` or `/clear`.
 
 ```bash
-node scripts/setup-global.js --dry-run     # see what it would change
-node scripts/setup-global.js               # install into ~/.claude (settings.json is backed up first)
-node scripts/setup-global.js --uninstall
+node .kanflash/scripts/setup-global.js --dry-run     # see what it would change
+node .kanflash/scripts/setup-global.js               # install into ~/.claude (settings.json is backed up first)
+node .kanflash/scripts/setup-global.js --uninstall
 ```
 
 It only adds its own `UserPromptSubmit` hook; your other hooks and status line are untouched. Settings (environment variables): `KANFLASH_GUARD_CTX` (150000), `KANFLASH_GUARD_IDLE_CTX` (100000) and `KANFLASH_GUARD_IDLE_MIN`. Without the last one, the cache lifetime comes from Claude Code's `promptCacheTtl`, else from what the session transcript shows was cached (5 minutes or 1 hour), else 5 minutes. The guard reads the session transcript, whose format Anthropic does not document, so a future Claude Code version may silence it.
@@ -129,6 +141,7 @@ It only adds its own `UserPromptSubmit` hook; your other hooks and status line a
 npm install
 npm run build                  # dist/ is committed: rebuild and commit it after UI changes
 npm start                      # serve on :4545
+npm test                       # node:test, always on temporary boards
 npm run dev                    # Vite with hot reload (run the server in another terminal)
 ```
 
